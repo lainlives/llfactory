@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any, Optional
 from ...extras import logging
 from ...extras.misc import get_current_device
 
-
 if TYPE_CHECKING:
     from transformers import PretrainedConfig, PreTrainedModel
 
@@ -41,7 +40,7 @@ def _get_unsloth_kwargs(
         "token": model_args.hf_hub_token,
         "full_finetuning": finetuning_args.finetuning_type == "full",
         "device_map": {"": get_current_device()},
-        "rope_scaling": getattr(config, "rope_scaling", None),
+        "rope_scaling": None,
         "fix_tokenizer": False,
         "trust_remote_code": model_args.trust_remote_code,
         "use_gradient_checkpointing": "unsloth",
@@ -49,7 +48,9 @@ def _get_unsloth_kwargs(
 
 
 def load_unsloth_pretrained_model(
-    config: "PretrainedConfig", model_args: "ModelArguments", finetuning_args: "FinetuningArguments"
+    config: "PretrainedConfig",
+    model_args: "ModelArguments",
+    finetuning_args: "FinetuningArguments",
 ) -> Optional["PreTrainedModel"]:
     r"""Optionally load pretrained model with unsloth. Used in training."""
     from unsloth import FastLanguageModel  # type: ignore

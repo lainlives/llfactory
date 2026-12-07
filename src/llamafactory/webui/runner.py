@@ -319,6 +319,7 @@ class Runner:
             cutoff_len=get("eval.cutoff_len"),
             max_samples=int(get("eval.max_samples")),
             per_device_eval_batch_size=get("eval.batch_size"),
+            hide_thought_in_eval=get("eval.hide_thought"),
             predict_with_generate=True,
             report_to="none",
             max_new_tokens=get("eval.max_new_tokens"),

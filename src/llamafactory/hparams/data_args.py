@@ -97,6 +97,15 @@ class DataArguments:
         default=True,
         metadata={"help": "Whether or not to ignore the tokens corresponding to the pad label in loss computation."},
     )
+    hide_thought_in_eval: bool = field(
+        default=False,
+        metadata={
+            "help": (
+                "Whether or not to remove the thinking block from the predictions and references before "
+                "computing evaluation metrics and saving predictions. Only supports evaluation and prediction."
+            )
+        },
+    )
     val_size: float = field(
         default=0.0,
         metadata={"help": "Size of the validation set, should be an integer or a float in range `[0,1)`."},

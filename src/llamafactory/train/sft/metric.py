@@ -31,6 +31,8 @@ from ...extras.packages import is_jieba_available, is_rouge_available
 if TYPE_CHECKING:
     from transformers import EvalPrediction, PreTrainedTokenizer
 
+    from ...data.template import Template
+
 
 if is_jieba_available():
     import jieba  # type: ignore
@@ -92,6 +94,8 @@ class ComputeSimilarity:
     """
 
     tokenizer: "PreTrainedTokenizer"
+    template: Optional["Template"] = None
+    remove_thought: bool = False
 
     def _dump(self) -> Optional[dict[str, float]]:
         result = None
@@ -110,8 +114,12 @@ class ComputeSimilarity:
         preds = np.where(preds != IGNORE_INDEX, preds, self.tokenizer.pad_token_id)
         labels = np.where(labels != IGNORE_INDEX, labels, self.tokenizer.pad_token_id)
 
-        decoded_preds = self.tokenizer.batch_decode(preds, skip_special_tokens=True)
-        decoded_labels = self.tokenizer.batch_decode(labels, skip_special_tokens=True)
+        if self.remove_thought and self.template is not None:  # grade the answer only, not the thinking
+            decoded_preds = [self.template.decode_without_thought(self.tokenizer, list(pred)) for pred in preds]
+            decoded_labels = [self.template.decode_without_thought(self.tokenizer, list(label)) for label in labels]
+        else:
+            decoded_preds = self.tokenizer.batch_decode(preds, skip_special_tokens=True)
+            decoded_labels = self.tokenizer.batch_decode(labels, skip_special_tokens=True)
 
         for pred, label in zip(decoded_preds, decoded_labels):
             hypothesis = list(jieba.cut(pred))
@@ -127,7 +135,11 @@ class ComputeSimilarity:
             for k, v in result.items():
                 self.score_dict[k].append(round(v["f"] * 100, 4))
 
-            bleu_score = sentence_bleu([list(label)], list(pred), smoothing_function=SmoothingFunction().method3)
+            if len(pred) == 0 or len(label) == 0:  # e.g. the model only produced a thinking block
+                bleu_score = 0.0
+            else:
+                bleu_score = sentence_bleu([list(label)], list(pred), smoothing_function=SmoothingFunction().method3)
+
             self.score_dict["bleu-4"].append(round(bleu_score * 100, 4))
 
         if compute_result:

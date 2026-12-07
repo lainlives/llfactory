@@ -1,0 +1,5 @@
+model_name_or_path: Spark-X2.6
+template: spark
+infer_backend: huggingface  # choices: [huggingface, vllm, sglang, ktransformers]
+trust_remote_code: true
+enable_thinking: true

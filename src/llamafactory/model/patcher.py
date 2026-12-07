@@ -32,7 +32,7 @@ from .model_utils.kv_cache import configure_kv_cache
 from .model_utils.longlora import configure_longlora
 from .model_utils.moe import add_z3_leaf_module, configure_moe
 from .model_utils.quantization import configure_quantization
-from .model_utils.rope import configure_rope
+from .model_utils.rope import configure_rope, sanitize_rope_parameters
 from .model_utils.valuehead import prepare_valuehead_model
 from .model_utils.visual import autocast_projector_dtype, configure_visual_model
 
@@ -379,6 +379,7 @@ def patch_config(
             model_args.compute_dtype = infer_optim_dtype(model_dtype=getattr(config, "torch_dtype", None))
 
     configure_attn_implementation(config, model_args)
+    sanitize_rope_parameters(config)
     configure_rope(config, model_args)
     configure_longlora(config, model_args, is_trainable)
     configure_quantization(config, tokenizer, model_args, is_trainable, init_kwargs)

@@ -17,7 +17,7 @@
 # limitations under the License.
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ...extras import logging
 from ...extras.constants import RopeScaling
@@ -30,6 +30,84 @@ if TYPE_CHECKING:
 
 
 logger = logging.get_logger(__name__)
+
+
+_ORIGINAL_VALIDATE_ROPE = None  # set by `patch_transformers_rope_parameters`
+
+
+def _get_rope_parameter_keys(config: Any, rope_parameters: Any) -> list[str]:
+    r"""Return the keys of global rope entries injected into per-layer-type rope parameters.
+
+    Per-layer-type rope parameters are a ``{layer_type: {...}}`` mapping, while global rope parameters
+    are a flat mapping. Only the former can carry the global entries injected by transformers.
+    """
+    layer_types = getattr(config, "_rope_type_labels", None) or getattr(config, "layer_types", None)
+    if not isinstance(rope_parameters, dict) or layer_types is None:
+        return []
+
+    if set(rope_parameters.keys()).isdisjoint(layer_types):  # global rope parameters
+        return []
+
+    return [key for key, value in rope_parameters.items() if not isinstance(value, dict)]
+
+
+def _validate_rope_without_global_entries(self: Any) -> None:
+    r"""Validate per-layer-type rope parameters, ignoring the injected global entries."""
+    rope_parameters = getattr(self, "rope_parameters", None)
+    if not _get_rope_parameter_keys(self, rope_parameters):
+        return _ORIGINAL_VALIDATE_ROPE(self)
+
+    nested_rope_parameters = {key: value for key, value in rope_parameters.items() if isinstance(value, dict)}
+    setattr(self, "rope_parameters", nested_rope_parameters)
+    try:
+        return _ORIGINAL_VALIDATE_ROPE(self)
+    finally:
+        setattr(self, "rope_parameters", rope_parameters)
+
+
+def patch_transformers_rope_parameters() -> None:
+    r"""Make transformers tolerate remote-code configs that store per-layer-type rope parameters.
+
+    Some remote-code configs (e.g. Spark2.5) assign a ``{layer_type: {...}}`` mapping to
+    ``rope_parameters`` before calling the ``PretrainedConfig`` initializer. Transformers>=5.9 then
+    injects a global ``rope_theta`` into that mapping and ``validate_rope`` fails on the non-dict
+    entries, although every per-layer-type entry itself is valid. Since transformers 5.9, configs are
+    validated through the ``@strict`` dataclass decorator of huggingface_hub, which captures the
+    validators of ``PretrainedConfig`` when the class is defined, so both the mixin and the captured
+    validator list are patched here. Injected entries are removed in `sanitize_rope_parameters`.
+    """
+    from transformers import PretrainedConfig
+    from transformers.modeling_rope_utils import RotaryEmbeddingConfigMixin
+
+    if getattr(PretrainedConfig, "_llamafactory_rope_parameters_patched", False):
+        return
+
+    global _ORIGINAL_VALIDATE_ROPE
+    if _ORIGINAL_VALIDATE_ROPE is None:
+        _ORIGINAL_VALIDATE_ROPE = RotaryEmbeddingConfigMixin.validate_rope
+
+    setattr(RotaryEmbeddingConfigMixin, "validate_rope", _validate_rope_without_global_entries)
+    class_validators = list(getattr(PretrainedConfig, "__class_validators__", []))
+    for index, validator in enumerate(class_validators):
+        name = getattr(validator, "__func__", validator).__name__
+        if name == "validate_rope":
+            class_validators[index] = _validate_rope_without_global_entries
+
+    setattr(PretrainedConfig, "__class_validators__", class_validators)
+    setattr(PretrainedConfig, "_llamafactory_rope_parameters_patched", True)
+
+
+def sanitize_rope_parameters(config: "PretrainedConfig") -> None:
+    r"""Remove the global entries that transformers adds to per-layer-type rope parameters.
+
+    For example, ``Spark2_5Config.rope_parameters`` carries one entry per layer type, so a global
+    (non-dict) entry would resolve to the default rope type for every layer inside the model.
+    """
+    rope_parameters = getattr(config, "rope_parameters", None)
+    if _get_rope_parameter_keys(config, rope_parameters):
+        nested_rope_parameters = {key: value for key, value in rope_parameters.items() if isinstance(value, dict)}
+        logger.info_rank0("Removed global entries from per-layer-type rope parameters.")
+        setattr(config, "rope_parameters", nested_rope_parameters)
 
 
 def configure_rope(config: "PretrainedConfig", model_args: "ModelArguments") -> None:

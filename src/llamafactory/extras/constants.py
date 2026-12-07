@@ -3379,6 +3379,16 @@ register_model_group(
 
 register_model_group(
     models={
+        "Spark-X2.6": {
+            DownloadSource.DEFAULT: os.getenv("SPARK_X2_6_MODEL", "Spark-X2.6"),
+        },
+    },
+    template="spark",
+)
+DEFAULT_TEMPLATE["Spark-X2.6"] = "spark"  # reasoning model without an instruct suffix
+
+register_model_group(
+    models={
         "SOLAR-10.7B-v1.0": {
             DownloadSource.DEFAULT: "upstage/SOLAR-10.7B-v1.0",
         },

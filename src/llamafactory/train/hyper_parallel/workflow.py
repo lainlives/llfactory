@@ -206,9 +206,15 @@ def run_sft(
     )
 
     # Metric utils
+    remove_thought = data_args.hide_thought_in_eval
+    if remove_thought:
+        logger.info_rank0("Thinking content is hidden from evaluation metrics and saved predictions.")
+
     metric_module = {}
     if training_args.predict_with_generate:
-        metric_module["compute_metrics"] = ComputeSimilarity(tokenizer=tokenizer)
+        metric_module["compute_metrics"] = ComputeSimilarity(
+            tokenizer=tokenizer, template=template, remove_thought=remove_thought
+        )
     elif finetuning_args.compute_accuracy:
         metric_module["compute_metrics"] = ComputeAccuracy()
         metric_module["preprocess_logits_for_metrics"] = eval_logit_processor
@@ -236,6 +242,8 @@ def run_sft(
         data_collator=data_collator,
         callbacks=callbacks,
         gen_kwargs=gen_kwargs,
+        template=template,
+        remove_thought=remove_thought,
         **dataset_module,
         **tokenizer_module,
         **metric_module,

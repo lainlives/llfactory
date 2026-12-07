@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from transformers import ProcessorMixin
     from transformers.trainer import PredictionOutput
 
+    from ...data.template import Template
     from ...hparams import FinetuningArguments, ModelArguments, TrainingArguments
 
 
@@ -54,6 +55,8 @@ class CustomSeq2SeqTrainer(Seq2SeqTrainer):
         model_args: Optional["ModelArguments"] = None,
         gen_kwargs: Optional[dict[str, Any]] = None,
         ref_model: Optional["torch.nn.Module"] = None,
+        template: Optional["Template"] = None,
+        remove_thought: bool = False,
         **kwargs,
     ) -> None:
         kwargs["processing_class"] = kwargs.pop("tokenizer")
@@ -85,6 +88,8 @@ class CustomSeq2SeqTrainer(Seq2SeqTrainer):
             self.add_callback(BAdamCallback)
 
         self.ref_model = ref_model
+        self.template = template
+        self.remove_thought = remove_thought
 
         if ref_model is not None:
             from trl.models.utils import prepare_deepspeed, prepare_fsdp
@@ -222,8 +227,18 @@ class CustomSeq2SeqTrainer(Seq2SeqTrainer):
             input_ids_list = list(input_ids_column)
 
         decoded_inputs = self.processing_class.batch_decode(input_ids_list, skip_special_tokens=False)
-        decoded_preds = self.processing_class.batch_decode(preds, skip_special_tokens=skip_special_tokens)
-        decoded_labels = self.processing_class.batch_decode(labels, skip_special_tokens=skip_special_tokens)
+        if self.remove_thought and self.template is not None:  # grade the answer only, not the thinking
+            decoded_preds = [
+                self.template.decode_without_thought(self.processing_class, pred.tolist(), skip_special_tokens)
+                for pred in preds
+            ]
+            decoded_labels = [
+                self.template.decode_without_thought(self.processing_class, label.tolist(), skip_special_tokens)
+                for label in labels
+            ]
+        else:
+            decoded_preds = self.processing_class.batch_decode(preds, skip_special_tokens=skip_special_tokens)
+            decoded_labels = self.processing_class.batch_decode(labels, skip_special_tokens=skip_special_tokens)
 
         with open(output_prediction_file, "w", encoding="utf-8") as f:
             for text, pred, label in zip(decoded_inputs, decoded_preds, decoded_labels):

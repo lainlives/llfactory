@@ -37,6 +37,18 @@ if TYPE_CHECKING:
 logger = logging.get_logger(__name__)
 
 
+def _find_subsequence(token_ids: list[int], subsequence: list[int], start: int = 0) -> int:
+    r"""Return the index of the first occurrence of a token subsequence, or -1 if it is absent."""
+    if not subsequence:
+        return -1
+
+    for idx in range(start, len(token_ids) - len(subsequence) + 1):
+        if token_ids[idx : idx + len(subsequence)] == subsequence:
+            return idx
+
+    return -1
+
+
 @dataclass
 class Template:
     format_user: "Formatter"
@@ -105,6 +117,48 @@ class Template:
         r"""Remove thought from assistant message."""
         pattern = re.compile(f"{re.escape(self.thought_words[0])}(.*?){re.escape(self.thought_words[1])}", re.DOTALL)
         return re.sub(pattern, "", content).lstrip("\n")
+
+    def remove_thought_ids(self, tokenizer: "PreTrainedTokenizer", token_ids: list[int]) -> list[int]:
+        r"""Remove the thinking block and its markers from a sequence of token ids.
+
+        The closing marker alone is also handled, because reasoning templates prefill the opening
+        marker in the generation prompt, so only the closing marker shows up in the response.
+        """
+        thought_start_ids = tokenizer.encode(self.thought_words[0], add_special_tokens=False)
+        thought_end_ids = tokenizer.encode(self.thought_words[1], add_special_tokens=False)
+        if not thought_start_ids or not thought_end_ids:
+            return token_ids
+
+        if _find_subsequence(token_ids, thought_start_ids) == -1:  # the opening marker was prefilled
+            end = _find_subsequence(token_ids, thought_end_ids)
+            if end == -1:
+                return token_ids
+
+            token_ids = token_ids[end + len(thought_end_ids) :]
+
+        kept_ids = []
+        index = 0
+        while index < len(token_ids):
+            start = _find_subsequence(token_ids, thought_start_ids, index)
+            if start == -1:
+                kept_ids += token_ids[index:]
+                break
+
+            kept_ids += token_ids[index:start]
+            end = _find_subsequence(token_ids, thought_end_ids, start + len(thought_start_ids))
+            if end == -1:  # an unterminated thinking block contains no answer
+                break
+
+            index = end + len(thought_end_ids)
+
+        return kept_ids
+
+    def decode_without_thought(
+        self, tokenizer: "PreTrainedTokenizer", token_ids: list[int], skip_special_tokens: bool = True
+    ) -> str:
+        r"""Decode token ids after removing the thinking block that precedes the answer."""
+        token_ids = self.remove_thought_ids(tokenizer, list(token_ids))
+        return tokenizer.decode(token_ids, skip_special_tokens=skip_special_tokens)
 
     def get_thought_word_ids(self, tokenizer: "PreTrainedTokenizer") -> list[int]:
         r"""Get the token ids of thought words."""
@@ -676,6 +730,129 @@ class Glm47ReasoningTemplate(ReasoningTemplate):
 
 
 @dataclass
+class SparkReasoningTemplate(ReasoningTemplate):
+    r"""Spark uses only the closing </think tag for empty thinking blocks.
+
+    It also renders the system block and the tool declarations as the model's chat template does.
+    """
+
+    reasoning_effort: str = "high"
+
+    def _get_reasoning_instruction(self) -> str:
+        if self.enable_thinking is False:
+            return ""
+
+        if self.reasoning_effort not in ("high", "low"):
+            raise ValueError(
+                f"Unexpected reasoning effort {self.reasoning_effort}. Supported types are high (default) and low."
+            )
+
+        return (
+            "\n`thinking_effort` guides on how much to think in your thinking channel (not including the "
+            "response channel), supported values include `low` and `high`."
+            f"\nNow the system is invoked with `thinking_effort={self.reasoning_effort}`."
+        )
+
+    @override
+    def add_thought(self, content: str = "") -> str:
+        r"""Spark keeps the prompt's opening think tag for empty thinking blocks.
+
+        The generation prompt of the checkpoint already ends with the opening tag, so an empty
+        thinking block must not add a closing tag that the model would never generate.
+        """
+        if not content:
+            return self.thought_words[0]
+
+        return self.thought_words[0] + content + self.thought_words[1]
+
+    @override
+    def _encode(
+        self,
+        tokenizer: "PreTrainedTokenizer",
+        messages: list[dict[str, str]],
+        system: Optional[str],
+        tools: Optional[str],
+    ) -> list[list[int]]:
+        reasoning_instruction = self._get_reasoning_instruction()
+        if system is None:  # the default system message carries the instruction of the thinking mode
+            system = self.default_system + reasoning_instruction
+
+        system = system or self.default_system
+
+        encoded_messages = []
+        for i, message in enumerate(messages):
+            elements = []
+            if i == 0:
+                elements += self.format_prefix.apply()
+                if tools:
+                    elements += self.format_system.apply(content=(system + self.format_tools.apply(content=tools)[0]))
+                else:
+                    elements += self.format_system.apply(content=system)
+
+            if message["role"] == Role.USER:
+                elements += self.format_user.apply(content=message["content"], idx=str(i // 2))
+            elif message["role"] == Role.ASSISTANT:
+                elements += self.format_assistant.apply(content=message["content"])
+            elif message["role"] == Role.OBSERVATION:
+                elements += self.format_observation.apply(content=message["content"])
+            elif message["role"] == Role.FUNCTION:
+                elements += self.format_function.apply(
+                    content=message["content"], thought_words=self.thought_words, tool_call_words=self.tool_call_words
+                )
+            else:
+                raise NotImplementedError("Unexpected role: {}".format(message["role"]))
+
+            encoded_messages.append(self._convert_elements_to_ids(tokenizer, elements))
+
+        return encoded_messages
+
+    def _move_thought_prefix(
+        self,
+        tokenizer: "PreTrainedTokenizer",
+        prompt_ids: list[int],
+        response_ids: list[int],
+    ) -> tuple[list[int], list[int]]:
+        r"""Spark prefills the opening think tag in the generation prompt of the thinking mode."""
+        if not self.enable_thinking:
+            return prompt_ids, response_ids
+
+        thought_prefix_ids = tokenizer.encode(self.thought_words[0], add_special_tokens=False)
+        if response_ids[: len(thought_prefix_ids)] == thought_prefix_ids:
+            prompt_ids += thought_prefix_ids
+            response_ids = response_ids[len(thought_prefix_ids) :]
+
+        return prompt_ids, response_ids
+
+    @override
+    def encode_oneturn(
+        self,
+        tokenizer: "PreTrainedTokenizer",
+        messages: list[dict[str, str]],
+        system: Optional[str] = None,
+        tools: Optional[str] = None,
+    ) -> tuple[list[int], list[int]]:
+        prompt_ids, response_ids = super().encode_oneturn(tokenizer, messages, system, tools)
+        return self._move_thought_prefix(tokenizer, prompt_ids, response_ids)
+
+    @override
+    def encode_multiturn(
+        self,
+        tokenizer: "PreTrainedTokenizer",
+        messages: list[dict[str, str]],
+        system: Optional[str] = None,
+        tools: Optional[str] = None,
+        discarding_history_cot: bool = False,
+    ) -> list[tuple[list[int], list[int]]]:
+        encoded_pairs = super().encode_multiturn(
+            tokenizer, messages, system, tools, discarding_history_cot=discarding_history_cot
+        )
+        return [
+            self._move_thought_prefix(tokenizer, prompt_ids, response_ids)
+            for prompt_ids, response_ids in encoded_pairs
+        ]
+
+
+@dataclass
 class Xing4ReasoningTemplate(ReasoningTemplate):
     r"""Xing4.0 places the thinking-mode marker in the generation prompt."""
 
@@ -935,6 +1112,10 @@ def get_template_and_fix_tokenizer(tokenizer: "PreTrainedTokenizer", data_args: 
         if isinstance(template, Qwen38ReasoningTemplate):
             template.reasoning_effort = data_args.reasoning_effort
             template.preserve_thinking = True if data_args.preserve_thinking is None else data_args.preserve_thinking
+        elif isinstance(template, SparkReasoningTemplate):
+            if data_args.reasoning_effort in ("high", "low"):  # Spark supports high and low only
+                template.reasoning_effort = data_args.reasoning_effort
+            template.preserve_thinking = bool(data_args.preserve_thinking)
         elif data_args.preserve_thinking is not None:
             template.preserve_thinking = data_args.preserve_thinking
 
@@ -2623,6 +2804,26 @@ register_template(
     default_system="You are a helpful AI assistant named SmolLM, trained by Hugging Face.",
 )
 
+
+register_template(
+    name="spark",
+    format_user=StringFormatter(
+        slots=["<｜start▁of▁sentence｜><|User|>{{content}}<｜end▁of▁sentence｜><｜start▁of▁sentence｜><|Bot|>"]
+    ),
+    format_assistant=StringFormatter(slots=["{{content}}<｜end▁of▁sentence｜>"]),
+    format_system=StringFormatter(slots=["<｜start▁of▁sentence｜><|System|>{{content}}<｜end▁of▁sentence｜>"]),
+    format_observation=StringFormatter(
+        slots=[
+            "<｜start▁of▁sentence｜><|Tool|><tool_response>{{content}}</tool_response><｜end▁of▁sentence｜><｜start▁of▁sentence｜><|Bot|>"
+        ]
+    ),
+    format_prefix=EmptyFormatter(slots=[]),
+    efficient_eos=False,
+    replace_jinja_template=False,  # the checkpoint ships a chat template that renders the thinking mode
+    thought_words=("<" + "think" + ">", "<" + "/think" + ">"),  # the special tokens of the tokenizer
+    template_class=SparkReasoningTemplate,
+    default_system="\nyou are a helpful assistant.",
+)
 
 register_template(
     name="solar",

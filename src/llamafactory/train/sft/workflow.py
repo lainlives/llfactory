@@ -79,8 +79,14 @@ def run_sft(
         elif finetuning_args.compute_accuracy:
             raise NotImplementedError("`compute_accuracy` is not supported in KTransformers SFT yet.")
 
+    remove_thought = data_args.hide_thought_in_eval
+    if remove_thought:
+        logger.info_rank0("Thinking content is hidden from evaluation metrics and saved predictions.")
+
     if training_args.predict_with_generate:
-        metric_module["compute_metrics"] = ComputeSimilarity(tokenizer=tokenizer)
+        metric_module["compute_metrics"] = ComputeSimilarity(
+            tokenizer=tokenizer, template=template, remove_thought=remove_thought
+        )
     elif finetuning_args.compute_accuracy:
         metric_module["compute_metrics"] = ComputeAccuracy()
         metric_module["preprocess_logits_for_metrics"] = eval_logit_processor
@@ -111,6 +117,8 @@ def run_sft(
         callbacks=callbacks,
         gen_kwargs=gen_kwargs,
         ref_model=ref_model,
+        template=template,
+        remove_thought=remove_thought,
         **dataset_module,
         **tokenizer_module,
         **metric_module,

@@ -646,10 +646,35 @@
       "prompt": "text"
     }
   },
+  "deepseek41_nemotron": {
+    "file_name": "/hsdata/datasets/llm/DeepSeek-V4.1-Flash-Nemotron/data/train.jsonl",
+    "formatting": "sharegpt",
+    "columns": {
+      "messages": "conversations"
+    },
+    "tags": {
+      "role_tag": "from",
+      "content_tag": "value",
+      "user_tag": "human",
+      "assistant_tag": "gpt"
+    }
+  },
+  "cpp_code": {
+    "file_name": "/hsdata/datasets/llm/cpp_200k/c++_content.json",
+    "columns": {
+      "prompt": "text"
+    }
+  },
   "c4_demo": {
     "file_name": "c4_demo.jsonl",
     "columns": {
       "prompt": "text"
+    }
+  },
+  "typescript": {
+    "file_name": "/hsdata/datasets/llm/typescript-small.json",
+    "columns": {
+      "prompt": "content"
     }
   },
   "refinedweb": {
@@ -749,5 +774,11 @@
       "prompt": "content"
     },
     "folder": "python"
+  },
+  "stories": {
+    "file_name": "/hsdata/datasets/llm/rp/roleplay.jsonl",
+    "columns": {
+      "prompt": "text"
+    }
   }
 }

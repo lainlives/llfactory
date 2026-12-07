@@ -34,6 +34,7 @@ from .adapter import init_adapter
 from .model_utils.liger_kernel import apply_liger_kernel
 from .model_utils.misc import register_autoclass
 from .model_utils.mod import convert_pretrained_model_to_mod, load_mod_pretrained_model
+from .model_utils.rope import patch_transformers_rope_parameters
 from .model_utils.unsloth import load_unsloth_peft_model, load_unsloth_pretrained_model
 from .model_utils.valuehead import load_valuehead_params
 from .patcher import patch_config, patch_model, patch_processor, patch_tokenizer, patch_valuehead_model
@@ -59,6 +60,7 @@ def _get_init_kwargs(model_args: "ModelArguments") -> dict[str, Any]:
     Note: including inplace operation of model_args.
     """
     skip_check_imports()
+    patch_transformers_rope_parameters()  # remote-code configs may be loaded before patch_config
     model_args.model_name_or_path = try_download_model_from_other_hub(model_args)
 
     return {

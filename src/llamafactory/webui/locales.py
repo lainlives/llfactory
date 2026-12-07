@@ -2458,6 +2458,28 @@ LOCALES = {
             "label": "予測結果を保存",
         },
     },
+    "hide_thought": {
+        "en": {
+            "label": "Hide thinking from metrics",
+            "info": "Remove the thinking block before computing metrics and saving predictions.",
+        },
+        "ru": {
+            "label": "Скрыть рассуждения из метрик",
+            "info": "Удалить блок рассуждений перед вычислением метрик и сохранением предсказаний.",
+        },
+        "zh": {
+            "label": "评估时隐藏思考内容",
+            "info": "在计算指标和保存预测结果前移除思考块。",
+        },
+        "ko": {
+            "label": "평가 시 사고 내용 숨기기",
+            "info": "지표 계산과 예측 결과 저장 전에 사고 블록을 제거합니다.",
+        },
+        "ja": {
+            "label": "評価時に思考内容を隠す",
+            "info": "指標の計算と予測結果の保存の前に思考ブロックを削除します。",
+        },
+    },
     "infer_backend": {
         "en": {
             "label": "Inference engine",
